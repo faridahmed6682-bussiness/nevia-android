@@ -24,11 +24,16 @@ look like invalid traffic to Google even when tapped by hand.
 Safe routes: (1) coins only for in-app rewards (features/skins/ad-free time),
 no cash-out; or (2) cash payouts funded by an offerwall/survey partner whose
 terms expressly allow incentivized rewards, with no Google ads in that app.
-This repo ships with Google **test ad IDs**; real IDs are injected via
-GitHub repo variables (`ADMOB_APP_ID`, `ADMOB_BANNER_ID`,
-`ADMOB_INTERSTITIAL_ID`, `ADMOB_REWARDED_ID`, `ADMOB_APP_OPEN_ID`) only after the owner accepts
-the risk above in plain words. A separate AdMob app + ad units named
-"Nevia" must be created first; do not reuse Website Builder units.
+Owner ordered the real Nevia AdMob units in on 2026-12-17 (app
+ca-app-pub-9495063386887262~2992108650; rewarded/banner/interstitial/app-open
+units in app/build.gradle.kts defaults). GitHub repo variables of the same
+names can override, e.g. back to Google test IDs for development. Never
+click your own real ads.
+Firebase: project freetv-8af4a (renamed Nevia), app/google-services.json
+(package com.farid.nevia), Google sign-in, Firestore database
+remixed-firestore-database-id; balance/game/withdraw sync to
+users/{uid} + withdrawRequests when signed in. Local balance stays
+authoritative until server-side verification exists.
 Local-only balance is tamper-resistant, not tamper-proof: real payouts need
 server-side verification (AdMob SSV) + a backend ledger before launch.
 
@@ -46,4 +51,4 @@ CI (`.github/workflows/android-release.yml`): unit tests + `assembleRelease`
   not one user bingeing. No auto-play, no forced/incentivised clicks, no own clicks.
 - POLICY RISK: AdMob bans cash-for-ad rewards. Coins->bKash withdraw risks
   invalid-traffic limits / account disablement. Safe route: in-app rewards only,
-  or offerwall partner for cash with no Google ads. Keep test IDs until decided.
+  or offerwall partner for cash with no Google ads.

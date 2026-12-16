@@ -1,0 +1,39 @@
+{
+  "project_info": {
+    "project_number": "958732073687",
+    "project_id": "freetv-8af4a",
+    "storage_bucket": "freetv-8af4a.firebasestorage.app"
+  },
+  "client": [
+    {
+      "client_info": {
+        "mobilesdk_app_id": "1:958732073687:android:a0595d8834bc74106c8e92",
+        "android_client_info": {
+          "package_name": "com.farid.nevia"
+        }
+      },
+      "oauth_client": [
+        {
+          "client_id": "958732073687-gc4fc7s8c3qjucrgghre7nr8um9rkaov.apps.googleusercontent.com",
+          "client_type": 3
+        }
+      ],
+      "api_key": [
+        {
+          "current_key": "AIzaSyB-24NLOhx6Inw9EjFPC9z0W-T2MpH20Cg"
+        }
+      ],
+      "services": {
+        "appinvite_service": {
+          "other_platform_oauth_client": [
+            {
+              "client_id": "958732073687-gc4fc7s8c3qjucrgghre7nr8um9rkaov.apps.googleusercontent.com",
+              "client_type": 3
+            }
+          ]
+        }
+      }
+    }
+  ],
+  "configuration_version": "1"
+}

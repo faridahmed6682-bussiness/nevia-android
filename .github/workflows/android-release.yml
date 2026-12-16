@@ -14,9 +14,23 @@ jobs:
       - uses: actions/setup-java@v4
         with: { distribution: temurin, java-version: "17" }
       - name: Unit tests
-        run: ./gradlew testReleaseUnitTest --stacktrace
+        run: ./gradlew testReleaseUnitTest --stacktrace 2>&1 | tee test.log; test ${PIPESTATUS[0]} -eq 0
+      - name: Decode pinned keystore
+        env:
+          ANDROID_KEYSTORE_BASE64: ${{ secrets.ANDROID_KEYSTORE_BASE64 }}
+        run: |
+          if [ -z "$ANDROID_KEYSTORE_BASE64" ]; then
+            echo "::error::ANDROID_KEYSTORE_BASE64 secret missing - refusing debug-signed release (Firebase SHA mismatch)"
+            exit 1
+          fi
+          echo "$ANDROID_KEYSTORE_BASE64" | base64 -d > "$RUNNER_TEMP/nevia.pinned.keystore"
+          chmod 600 "$RUNNER_TEMP/nevia.pinned.keystore"
+          echo "ANDROID_KEYSTORE_PATH=$RUNNER_TEMP/nevia.pinned.keystore" >> "$GITHUB_ENV"
       - name: Build release APK
         env:
+          ANDROID_KEYSTORE_PASSWORD: ${{ secrets.ANDROID_KEYSTORE_PASSWORD }}
+          ANDROID_KEY_ALIAS: ${{ secrets.ANDROID_KEY_ALIAS }}
+          ANDROID_KEY_PASSWORD: ${{ secrets.ANDROID_KEY_PASSWORD }}
           ANDROID_VERSION_CODE: ${{ github.run_number }}
           ANDROID_VERSION_NAME: 1.0.${{ github.run_number }}
           ADMOB_APP_ID: ${{ vars.ADMOB_APP_ID }}
@@ -33,16 +47,16 @@ jobs:
           cp app/build/outputs/apk/release/app-release.apk nevia-release.apk
           gh release create "v1.0.${{ github.run_number }}" nevia-release.apk \
             --title "Nevia v1.0.${{ github.run_number }}" \
-            --notes "Nevia APK. Test ads unless ADMOB_* repo variables are set." || \
+            --notes "Nevia APK. Real Nevia AdMob units; pinned signing." || \
           gh release upload "v1.0.${{ github.run_number }}" nevia-release.apk --clobber
       - name: Upload build log
         if: always()
         uses: actions/upload-artifact@v4
-        with: { name: build-log, path: build.log, retention-days: 3 }
+        with: { name: build-log, path: "build.log\ntest.log", retention-days: 3 }
       - name: Job summary on failure
         if: failure()
         run: |
           echo "## Build failed" >> "$GITHUB_STEP_SUMMARY"
-          grep -E "e: |error:|FAILED|What went wrong|FAILURE" -A3 build.log | head -n 40 | while IFS= read -r l; do echo "::error::$l"; done || true
-          grep -E "e: |error:|FAILED|What went wrong" -A3 build.log | head -n 80 >> "$GITHUB_STEP_SUMMARY" || true
-          tail -n 60 build.log >> "$GITHUB_STEP_SUMMARY" || true
+          grep -hE "e: |error:|FAILED|What went wrong|FAILURE" -A3 build.log test.log 2>/dev/null | head -n 40 | while IFS= read -r l; do echo "::error::$l"; done || true
+          grep -hE "e: |error:|FAILED|What went wrong" -A3 build.log test.log 2>/dev/null | head -n 80 >> "$GITHUB_STEP_SUMMARY" || true
+          tail -n 60 test.log build.log >> "$GITHUB_STEP_SUMMARY" 2>/dev/null || true

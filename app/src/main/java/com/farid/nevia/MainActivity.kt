@@ -15,10 +15,25 @@ import com.google.android.gms.ads.interstitial.InterstitialAdLoadCallback
 import com.google.android.gms.ads.rewarded.RewardedAd
 import com.google.android.gms.ads.rewarded.RewardedAdLoadCallback
 import com.google.android.gms.ads.appopen.AppOpenAd
+import android.content.Intent
+import com.google.android.gms.auth.api.signin.GoogleSignIn
+import com.google.android.gms.auth.api.signin.GoogleSignInClient
+import com.google.android.gms.auth.api.signin.GoogleSignInOptions
+import com.google.android.gms.common.api.ApiException
+import com.google.firebase.FirebaseApp
+import com.google.firebase.auth.FirebaseAuth
+import com.google.firebase.auth.GoogleAuthProvider
+import com.google.firebase.firestore.FieldValue
+import com.google.firebase.firestore.FirebaseFirestore
+import com.google.firebase.firestore.SetOptions
 import java.text.SimpleDateFormat
 import java.util.*
 
 class MainActivity : Activity() {
+    companion object {
+        private const val RC_GOOGLE_SIGN_IN = 7001
+        private const val ADMIN_EMAIL = "faridahmed6682@gmail.com"
+    }
     private val prefs by lazy { getSharedPreferences("nevia", Context.MODE_PRIVATE) }
     private var state = EarnEngine.State()
     private var rewardedAd: RewardedAd? = null
@@ -35,6 +50,17 @@ class MainActivity : Activity() {
     private val coinChips = mutableListOf<Button>()
     private var topChip: Button? = null
     private var interstitialLoading = false
+    private lateinit var auth: FirebaseAuth
+    private lateinit var googleClient: GoogleSignInClient
+    private var accountView: TextView? = null
+    private var signInBtn: Button? = null
+    private var adminView: TextView? = null
+    private var adminList: LinearLayout? = null
+    private var noticeView: TextView? = null
+    private var noticeInput: EditText? = null
+    private var limitInput: EditText? = null
+    private var remoteDailyCap: Int = EarnEngine.DAILY_REWARDED_CAP
+    private var remoteNotice: String = ""
     private val watchBtns = mutableListOf<Button>()
     private val progressBars = mutableListOf<ProgressBar>()
     private val shopBtns = mutableListOf<Pair<AdPlan.ShopItem, Button>>()
@@ -51,7 +77,14 @@ class MainActivity : Activity() {
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
-        loadState(); loadGameScore(); highMode = false // high mode removed: unsafe for AdMob account
+        loadState(); loadGameScore(); loadRemoteConfigLocal(); highMode = false // high mode removed: unsafe for AdMob account
+        FirebaseApp.initializeApp(this)
+        auth = FirebaseAuth.getInstance()
+        googleClient = GoogleSignIn.getClient(this,
+            GoogleSignInOptions.Builder(GoogleSignInOptions.DEFAULT_SIGN_IN)
+                .requestIdToken(getString(R.string.default_web_client_id))
+                .requestEmail().build())
+        fetchRemoteConfig()
         MobileAds.initialize(this) {}
         setContentView(buildUi())
         loadCaps(); loadShop(); loadRewarded(); loadInterstitial(); loadAppOpen(); refresh()
@@ -127,7 +160,7 @@ class MainActivity : Activity() {
             b.background = rounded(if (i == index) "#7C3AED" else "#111C30", 14)
             b.setTextColor(if (i == index) Color.WHITE else Color.parseColor("#94A3B8")); b.isSelected = i == index
         }
-        pageTitle.text = listOf("Nevia", "Earn · আয়", "Game · খেলা", "Shop · দোকান", "Wallet · ওয়ালেট", "History")[index]
+        pageTitle.text = listOf("Nevia", "Earn · আয়", "Game · খেলা", "Shop · দোকান", "Wallet · ওয়ালেট", "History", "Admin Panel")[index]
         if (::drawer.isInitialized) drawer.visibility = View.GONE
     }
     override fun onBackPressed() {
@@ -194,6 +227,11 @@ class MainActivity : Activity() {
 
         // Home
         val (homeScroll, home) = pageScroll()
+        noticeView = text("", 14f, true, Color.parseColor("#FBBF24"))
+        noticeView!!.background = rounded("#334155", 14)
+        noticeView!!.setPadding(dp(14), dp(10), dp(14), dp(10))
+        noticeView!!.visibility = View.GONE
+        home.addView(noticeView)
         home.addView(walletCard("🪙 Wallet Balance"))
         home.addView(watchButton())
         home.addView(text("প্রয়োজনীয় বাটন", 16f, true))
@@ -277,6 +315,16 @@ class MainActivity : Activity() {
 
         // Wallet / Withdraw
         val (walletScroll, walletPage) = pageScroll()
+        val account = card()
+        account.addView(text("👤 Account · Firebase", 17f, true))
+        accountView = text("", 14f, color = Color.parseColor("#CBD5E1"))
+        account.addView(accountView)
+        val sb = bigButton("Google দিয়ে Sign in", "#334155"); sb.isAllCaps = false
+        sb.setOnClickListener { onAccountButton() }
+        signInBtn = sb; account.addView(sb)
+        account.addView(text("Sign in করলে balance, game points ও withdraw request Firebase-এ sync হবে।",
+            12f, color = Color.parseColor("#94A3B8")))
+        walletPage.addView(account)
         walletPage.addView(walletCard("💰 Wallet Balance"))
         val wd = card()
         wd.addView(text("💸 Withdraw Request", 19f, true))
@@ -310,6 +358,7 @@ class MainActivity : Activity() {
                 is EarnEngine.Result.Ok -> {
                     state = r.state; saveState()
                     addHistory("Withdraw request: $coins coins → ${method.selectedItem} ${number.text} (Pending)")
+                    cloudWithdraw(coins, method.selectedItem.toString(), number.text.toString())
                     toast("Request জমা হয়েছে — Pending"); refresh()
                 }
                 is EarnEngine.Result.No -> toast(when (r.reason) {
@@ -339,6 +388,57 @@ class MainActivity : Activity() {
             13f, color = Color.parseColor("#94A3B8")))
         histPage.addView(rules)
         content.addView(histScroll); pages += histScroll
+
+        // Admin panel (only admin email, after Google sign-in)
+        val (adminScroll, adminPage) = pageScroll()
+        val adminCard = card()
+        adminCard.addView(text("🛠 Admin Panel", 20f, true))
+        adminView = text("", 14f, color = Color.parseColor("#CBD5E1"))
+        adminCard.addView(adminView)
+        val loadBtn = bigButton("📊 User ও Withdraw load করুন", "#7C3AED"); loadBtn.isAllCaps = false
+        loadBtn.setOnClickListener { loadAdminData() }
+        adminCard.addView(loadBtn)
+        adminList = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL }
+        adminCard.addView(adminList)
+        adminCard.addView(text("📣 Notice (সব user Home-এ দেখবে)", 15f, true))
+        noticeInput = EditText(this).apply {
+            hint = "Notice লিখুন (খালি রাখলে notice বন্ধ)"; setTextColor(Color.WHITE)
+            setHintTextColor(Color.parseColor("#94A3B8")); background = rounded("#0F172A", 12)
+            setPadding(dp(14), dp(12), dp(14), dp(12))
+            layoutParams = LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, dp(54))
+                .apply { setMargins(0, dp(6), 0, dp(6)) }
+        }
+        adminCard.addView(noticeInput)
+        val noticeBtn = bigButton("Notice publish করুন", "#0284C7"); noticeBtn.isAllCaps = false
+        noticeBtn.setOnClickListener { adminSaveNotice() }
+        adminCard.addView(noticeBtn)
+        adminCard.addView(text("🎚 Ad limit (প্রতিদিন rewarded, ১–৫০, নিরাপদ ২০)", 15f, true))
+        limitInput = EditText(this).apply {
+            hint = "যেমন 20"; setTextColor(Color.WHITE)
+            setHintTextColor(Color.parseColor("#94A3B8")); background = rounded("#0F172A", 12)
+            inputType = android.text.InputType.TYPE_CLASS_NUMBER
+            setPadding(dp(14), dp(12), dp(14), dp(12))
+            layoutParams = LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, dp(54))
+                .apply { setMargins(0, dp(6), 0, dp(6)) }
+        }
+        adminCard.addView(limitInput)
+        val limitBtn = bigButton("Ad limit save করুন", "#0284C7"); limitBtn.isAllCaps = false
+        limitBtn.setOnClickListener { adminSaveLimit() }
+        adminCard.addView(limitBtn)
+        adminCard.addView(text("নিরাপত্তা: panel শুধু admin email-এ খোলে, কিন্তু আসল সুরক্ষা Firestore rules-এ admin-only রাখতে হবে।",
+            12f, color = Color.parseColor("#94A3B8")))
+        adminPage.addView(adminCard)
+        val localCard = card()
+        localCard.addView(text("এই phone-এর local control", 16f, true))
+        val rowA = LinearLayout(this).apply { orientation = LinearLayout.HORIZONTAL }
+        rowA.addView(smallButton("+500 coins", "#059669").apply { setOnClickListener { adminAdjustBalance(500) } })
+        rowA.addView(smallButton("-500 coins", "#DB2777").apply { setOnClickListener { adminAdjustBalance(-500) } })
+        localCard.addView(rowA)
+        val resetBtn = bigButton("আজকের ad cap reset", "#334155"); resetBtn.isAllCaps = false
+        resetBtn.setOnClickListener { adminResetCaps() }
+        localCard.addView(resetBtn)
+        adminPage.addView(localCard)
+        content.addView(adminScroll); pages += adminScroll
 
         // Banner (above bottom navigation, away from buttons)
         val banner = AdView(this).apply {
@@ -398,7 +498,7 @@ class MainActivity : Activity() {
             "⌂  Home — মূল পেজ" to 0, "▶  Earn — Ad দেখে coin" to 1,
             "🎲  Game — Dice Match" to 2, "🛍  Shop — Item unlock" to 3,
             "💰  Wallet — Balance" to 4, "💸  Withdraw — Coin তুলুন" to 4,
-            "🧾  History — লেনদেন" to 5, "📜  নিয়ম" to 5)
+            "🧾  History — লেনদেন" to 5, "📜  নিয়ম" to 5, "🛠  Admin Panel" to 6)
         for ((label, page) in menu) {
             val item = Button(this).apply {
                 text = label; textSize = 15f; setTextColor(Color.WHITE); isAllCaps = false
@@ -428,8 +528,9 @@ class MainActivity : Activity() {
     }
 
     private fun refresh() {
+        if (!::shopView.isInitialized || !::historyView.isInitialized) return
         val today = if (state.dayKey == dayKey()) state.rewardedToday else 0
-        val cap = if (highMode) EarnEngine.HIGH_DAILY_REWARDED_CAP else EarnEngine.DAILY_REWARDED_CAP
+        val cap = if (highMode) EarnEngine.HIGH_DAILY_REWARDED_CAP else remoteDailyCap
         val hour = state.rewardTimestampsMs.count { System.currentTimeMillis() - it in 0 until 3_600_000L }
         val status = "≈ ৳${"%.0f".format(EarnEngine.takaEstimate(state.balance))} · আজ ad: $today/$cap" +
             if (highMode) " · এই ঘণ্টায়: $hour/${EarnEngine.HOURLY_REWARDED_CAP}" else ""
@@ -437,6 +538,19 @@ class MainActivity : Activity() {
         statusViews.forEach { it.text = status }
         coinChips.forEach { it.text = "🪙 ${state.balance} coins" }
         topChip?.text = "🪙 ${state.balance}"
+        val user = if (::auth.isInitialized) auth.currentUser else null
+        accountView?.text = if (user != null) "✅ ${user.email ?: user.displayName ?: "Signed in"}"
+            else "Sign in করা নেই — coin শুধু এই phone-এ আছে"
+        signInBtn?.text = if (user != null) "Sign out" else "Google দিয়ে Sign in"
+        noticeView?.let {
+            it.text = if (remoteNotice.isBlank()) "" else "📣 $remoteNotice"
+            it.visibility = if (remoteNotice.isBlank()) View.GONE else View.VISIBLE
+        }
+        adminView?.text = when {
+            user == null -> "🔒 Admin panel বন্ধ। Wallet page থেকে admin Google account দিয়ে sign in করুন।"
+            isAdmin() -> "👑 প্রধান Admin: ${user.email}\nUser সংখ্যা, মোট coin ও pending withdraw দেখতে load করুন।"
+            else -> "🔒 এই account admin নয় (${user.email})।"
+        }
         progressBars.forEach { it.max = cap; it.progress = today.coerceAtMost(cap) }
         shopView.text = AdPlan.SHOP.joinToString("\n") { item ->
             val pr = AdPlan.itemProgress(shopProgress, item)
@@ -459,6 +573,211 @@ class MainActivity : Activity() {
             b.text = if (rewardedAd != null)
                 "▶  Ad দেখুন — ${EarnEngine.COINS_PER_REWARDED_AD} coins পান" else "⏳ Ad load হচ্ছে…"
         }
+    }
+
+    // ---------- Firebase (project freetv-8af4a, named Firestore DB) ----------
+    private fun firestore(): FirebaseFirestore =
+        FirebaseFirestore.getInstance(FirebaseApp.getInstance(), "remixed-firestore-database-id")
+    private fun onAccountButton() {
+        if (auth.currentUser != null) {
+            auth.signOut(); googleClient.signOut(); toast("Sign out হয়েছে"); refresh()
+        } else {
+            @Suppress("DEPRECATION")
+            startActivityForResult(googleClient.signInIntent, RC_GOOGLE_SIGN_IN)
+        }
+    }
+    @Deprecated("GoogleSignIn activity-result flow")
+    override fun onActivityResult(requestCode: Int, resultCode: Int, data: Intent?) {
+        super.onActivityResult(requestCode, resultCode, data)
+        if (requestCode != RC_GOOGLE_SIGN_IN) return
+        try {
+            val account = GoogleSignIn.getSignedInAccountFromIntent(data)
+                .getResult(ApiException::class.java)
+            val token = account.idToken ?: run { toast("Sign in হলো না"); return }
+            auth.signInWithCredential(GoogleAuthProvider.getCredential(token, null))
+                .addOnSuccessListener { toast("✅ Sign in হয়েছে"); downloadFromCloud(); refresh() }
+                .addOnFailureListener { toast("Sign in ব্যর্থ: ${it.message}") }
+        } catch (e: ApiException) {
+            toast("Sign in বাতিল/ব্যর্থ (${e.statusCode})")
+        }
+    }
+    private fun downloadFromCloud() {
+        val user = auth.currentUser ?: return
+        firestore().collection("users").document(user.uid).get()
+            .addOnSuccessListener { doc ->
+                val cloud = doc.getLong("balance")
+                if (doc.exists() && cloud != null) {
+                    // Cloud is authoritative after sign-in: admin coin
+                    // adjustments and reject-refunds land here.
+                    state = state.copy(balance = cloud.toInt().coerceAtLeast(0)); saveState()
+                }
+                syncToCloud(); refresh()
+            }
+            .addOnFailureListener { syncToCloud() }
+    }
+    private fun syncToCloud() {
+        val user = auth.currentUser ?: return
+        firestore().collection("users").document(user.uid).set(mapOf(
+            "email" to (user.email ?: ""), "balance" to state.balance,
+            "rewardedToday" to state.rewardedToday, "dayKey" to state.dayKey,
+            "gamePoints" to gameScore.points, "gameMatches" to gameScore.matches,
+            "updatedAt" to FieldValue.serverTimestamp()), SetOptions.merge())
+            .addOnFailureListener { toast("Cloud sync হলো না: ${it.message}") }
+    }
+    private fun cloudWithdraw(coins: Int, method: String, number: String) {
+        val user = auth.currentUser ?: return
+        firestore().collection("withdrawRequests").add(mapOf(
+            "uid" to user.uid, "email" to (user.email ?: ""), "coins" to coins,
+            "method" to method, "number" to number, "status" to "Pending",
+            "createdAt" to FieldValue.serverTimestamp()))
+            .addOnFailureListener { toast("Cloud-এ withdraw জমা হলো না: ${it.message}") }
+        syncToCloud()
+    }
+
+    // ---------- Admin panel ----------
+    private fun isAdmin(): Boolean =
+        ::auth.isInitialized && auth.currentUser?.email == ADMIN_EMAIL && auth.currentUser?.isEmailVerified == true
+    private fun adminAdjustBalance(delta: Int) {
+        if (!isAdmin()) { toast("🔒 শুধু admin"); return }
+        state = state.copy(balance = maxOf(0, state.balance + delta)); saveState()
+        addHistory("Admin balance adjust: $delta coins"); syncToCloud(); refresh()
+        toast("Balance: ${state.balance} coins")
+    }
+    private fun adminResetCaps() {
+        if (!isAdmin()) { toast("🔒 শুধু admin"); return }
+        state = state.copy(rewardedToday = 0, lastRewardAtMs = 0); saveState()
+        caps = AdPlan.Caps(dayKey = dayKey()); saveCaps(); refresh()
+        toast("আজকের cap reset হয়েছে")
+    }
+    private fun loadRemoteConfigLocal() {
+        remoteDailyCap = prefs.getInt("remoteDailyCap", EarnEngine.DAILY_REWARDED_CAP)
+        remoteNotice = prefs.getString("remoteNotice", "") ?: ""
+    }
+    private fun fetchRemoteConfig() {
+        if (!::auth.isInitialized) return
+        firestore().collection("config").document("app").get()
+            .addOnSuccessListener { doc ->
+                if (doc.exists()) {
+                    remoteDailyCap = (doc.getLong("dailyRewardedCap") ?: remoteDailyCap.toLong())
+                        .toInt().coerceIn(1, 50)
+                    remoteNotice = doc.getString("notice") ?: ""
+                    prefs.edit().putInt("remoteDailyCap", remoteDailyCap)
+                        .putString("remoteNotice", remoteNotice).apply()
+                    noticeInput?.setText(remoteNotice)
+                    limitInput?.setText(remoteDailyCap.toString())
+                    refresh()
+                }
+            }
+    }
+    private fun adminSaveNotice() {
+        if (!isAdmin()) { toast("🔒 শুধু admin"); return }
+        val notice = (noticeInput?.text?.toString()?.trim() ?: "").take(300)
+        firestore().collection("config").document("app").set(mapOf(
+            "notice" to notice, "updatedAt" to FieldValue.serverTimestamp()), SetOptions.merge())
+            .addOnFailureListener { toast("Cloud sync হলো না: ${it.message}") }
+            .addOnSuccessListener {
+                remoteNotice = notice
+                prefs.edit().putString("remoteNotice", notice).apply()
+                toast("✅ Notice publish হয়েছে"); refresh()
+            }
+            .addOnFailureListener { toast("Save হলো না: ${it.message}") }
+    }
+    private fun adminSaveLimit() {
+        if (!isAdmin()) { toast("🔒 শুধু admin"); return }
+        val cap = limitInput?.text?.toString()?.toIntOrNull()?.coerceIn(1, 50)
+            ?: run { toast("সঠিক সংখ্যা দিন (১–৫০)"); return }
+        firestore().collection("config").document("app").set(mapOf(
+            "dailyRewardedCap" to cap, "updatedAt" to FieldValue.serverTimestamp()), SetOptions.merge())
+            .addOnFailureListener { toast("Cloud sync হলো না: ${it.message}") }
+            .addOnSuccessListener {
+                remoteDailyCap = cap
+                prefs.edit().putInt("remoteDailyCap", cap).apply()
+                toast("✅ Ad limit: দিনে $capটি"); refresh()
+            }
+            .addOnFailureListener { toast("Save হলো না: ${it.message}") }
+    }
+    private fun adminAdjustUserCoins(uid: String, delta: Long) {
+        if (!isAdmin()) return
+        firestore().collection("users").document(uid)
+            .update("balance", FieldValue.increment(delta))
+            .addOnSuccessListener { toast("User coin ${if (delta > 0) "+" else ""}$delta"); loadAdminData() }
+            .addOnFailureListener { toast("হলো না: ${it.message}") }
+    }
+    private fun loadAdminData() {
+        if (!isAdmin()) { toast("🔒 শুধু admin account-এ খুলবে"); refresh(); return }
+        adminView?.text = "⏳ Load হচ্ছে…"; fetchRemoteConfig()
+        firestore().collection("users").get()
+            .addOnSuccessListener { snap ->
+                val totalCoins = snap.documents.sumOf { (it.getLong("balance") ?: 0L) }
+                adminView?.text = "👑 প্রধান Admin: ${auth.currentUser?.email}\n" +
+                    "👥 মোট user: ${snap.size()}\n🪙 সবার মোট coin: $totalCoins"
+                loadPendingWithdraws()
+                val list = adminList
+                if (list != null) {
+                    list.addView(text("👥 User তালিকা (coin বদলাতে পারবেন)", 16f, true))
+                    for (doc in snap.documents.take(20)) {
+                        val bal = doc.getLong("balance") ?: 0L
+                        list.addView(text("${doc.getString("email") ?: doc.id} · $bal coins",
+                            13f, color = Color.parseColor("#CBD5E1")))
+                        val row = LinearLayout(this).apply { orientation = LinearLayout.HORIZONTAL }
+                        row.addView(smallButton("+100 coin", "#059669", 44).apply {
+                            setOnClickListener { adminAdjustUserCoins(doc.id, 100) } })
+                        row.addView(smallButton("-100 coin", "#DB2777", 44).apply {
+                            setOnClickListener { adminAdjustUserCoins(doc.id, -100) } })
+                        list.addView(row)
+                    }
+                }
+            }
+            .addOnFailureListener {
+                adminView?.text = "❌ Load হলো না: ${it.message}\nFirestore rules-এ admin read permission আছে কিনা দেখুন।"
+            }
+    }
+    private fun loadPendingWithdraws() {
+        val list = adminList ?: return
+        list.removeAllViews()
+        firestore().collection("withdrawRequests")
+            .whereEqualTo("status", "Pending").limit(20).get()
+            .addOnSuccessListener { snap ->
+                if (snap.isEmpty) {
+                    list.addView(text("Pending withdraw নেই ✅", 14f, color = Color.parseColor("#94A3B8")))
+                    return@addOnSuccessListener
+                }
+                list.addView(text("💸 Pending withdraw: ${snap.size()}", 16f, true))
+                for (doc in snap.documents) {
+                    val coins = doc.getLong("coins") ?: 0L
+                    list.addView(text(
+                        "${doc.getString("email") ?: ""} · $coins coins · ${doc.getString("method") ?: ""} ${doc.getString("number") ?: ""}",
+                        13f, color = Color.parseColor("#CBD5E1")))
+                    val row = LinearLayout(this).apply { orientation = LinearLayout.HORIZONTAL }
+                    row.addView(smallButton("✅ Approve", "#059669", 46).apply {
+                        setOnClickListener { setWithdrawStatus(doc.id, "Approved") } })
+                    row.addView(smallButton("❌ Reject", "#DB2777", 46).apply {
+                        setOnClickListener { setWithdrawStatus(doc.id, "Rejected") } })
+                    list.addView(row)
+                }
+            }
+            .addOnFailureListener {
+                list.addView(text("Withdraw load হলো না: ${it.message}", 13f,
+                    color = Color.parseColor("#FBBF24")))
+            }
+    }
+    private fun setWithdrawStatus(id: String, status: String) {
+        if (!isAdmin()) return
+        val db = firestore()
+        val ref = db.collection("withdrawRequests").document(id)
+        db.runTransaction { tx ->
+            val snap = tx.get(ref)
+            if (snap.getString("status") != "Pending") return@runTransaction false
+            tx.update(ref, mapOf("status" to status, "decidedAt" to FieldValue.serverTimestamp()))
+            if (status == "Rejected") {
+                val uid = snap.getString("uid"); val coins = snap.getLong("coins") ?: 0L
+                if (uid != null && coins > 0)
+                    tx.update(db.collection("users").document(uid), "balance", FieldValue.increment(coins))
+            }
+            true
+        }.addOnSuccessListener { done ->
+            toast(if (done) "Withdraw $status" else "আগেই সিদ্ধান্ত হয়েছে"); loadAdminData()
+        }.addOnFailureListener { toast("হলো না: ${it.message}") }
     }
 
     // ---------- Ads ----------
@@ -487,10 +806,10 @@ class MainActivity : Activity() {
                 toast(if (AdPlan.isUnlocked(shopProgress, item)) "🎉 ${item.nameBn} unlock!" else "অগ্রগতি: ${AdPlan.itemProgress(shopProgress, item)}/${item.adsNeeded}")
                 refresh(); return@show
             }
-            when (val r = EarnEngine.grantReward(state, nonce, System.currentTimeMillis(), dayKey(), highMode)) {
+            when (val r = EarnEngine.grantReward(state, nonce, System.currentTimeMillis(), dayKey(), highMode, remoteDailyCap)) {
                 is EarnEngine.Result.Ok -> {
                     state = r.state; saveState()
-                    addHistory("+${r.coins} coins (rewarded ad)")
+                    addHistory("+${r.coins} coins (rewarded ad)"); syncToCloud()
                     toast("🎉 +${r.coins} coins যোগ হয়েছে")
                 }
                 is EarnEngine.Result.No -> toast(when (r.reason) {

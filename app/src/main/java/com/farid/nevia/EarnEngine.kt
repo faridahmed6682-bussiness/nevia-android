@@ -31,11 +31,12 @@ object EarnEngine {
     }
 
     /** Reward only via AdMob onUserEarnedReward; nonce = one ad session. */
-    fun grantReward(s: State, nonce: String, nowMs: Long, dayKey: String, highMode: Boolean = false): Result {
+    fun grantReward(s: State, nonce: String, nowMs: Long, dayKey: String, highMode: Boolean = false,
+                    dailyCapOverride: Int = DAILY_REWARDED_CAP): Result {
         if (nonce.isBlank() || nonce in s.usedNonces) return Result.No(Reject.DUPLICATE)
         if (nowMs < s.lastSeenMs - 60_000L) return Result.No(Reject.CLOCK_ROLLBACK)
         val today = if (s.dayKey == dayKey) s.rewardedToday else 0
-        val dailyCap = if (highMode) HIGH_DAILY_REWARDED_CAP else DAILY_REWARDED_CAP
+        val dailyCap = if (highMode) HIGH_DAILY_REWARDED_CAP else dailyCapOverride.coerceIn(1, 50)
         if (today >= dailyCap) return Result.No(Reject.DAILY_CAP)
         val lastHour = s.rewardTimestampsMs.filter { nowMs - it in 0 until 3_600_000L }
         if (highMode && lastHour.size >= HOURLY_REWARDED_CAP) return Result.No(Reject.HOURLY_CAP)
