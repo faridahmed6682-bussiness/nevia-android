@@ -692,7 +692,7 @@ class MainActivity : Activity() {
             .addOnSuccessListener {
                 remoteDailyCap = cap
                 prefs.edit().putInt("remoteDailyCap", cap).apply()
-                toast("✅ Ad limit: দিনে $capটি"); refresh()
+                toast("✅ Ad limit: দিনে ${cap}টি"); refresh()
             }
             .addOnFailureListener { toast("Save হলো না: ${it.message}") }
     }
