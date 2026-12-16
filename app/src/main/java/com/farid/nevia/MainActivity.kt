@@ -29,10 +29,11 @@ class MainActivity : Activity() {
     private lateinit var statusView: TextView
     private lateinit var historyView: TextView
     private lateinit var watchBtn: Button
+    private var highMode = false
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
-        loadState()
+        loadState(); highMode = prefs.getBoolean("highMode", false)
         MobileAds.initialize(this) {}
         setContentView(buildUi())
         loadRewarded(); loadInterstitial(); refresh()
@@ -92,9 +93,19 @@ class MainActivity : Activity() {
         watchBtn.setOnClickListener { showRewarded() }
         col.addView(watchBtn)
         col.addView(text(
-            "প্রতিদিন সর্বোচ্চ ${EarnEngine.DAILY_REWARDED_CAP}টি rewarded ad · দুই ad-এর মাঝে ৩০ সেকেন্ড বিরতি। " +
+            "Safe mode: প্রতিদিন সর্বোচ্চ ${EarnEngine.DAILY_REWARDED_CAP}টি rewarded ad · দুই ad-এর মাঝে ৩০ সেকেন্ড বিরতি। " +
             "নিজের ad-এ নিজে click করবেন না — account বন্ধ হতে পারে।",
             13f, color = Color.parseColor("#94A3B8")))
+        val highSwitch = Switch(this).apply {
+            text = "⚠ High mode: ঘণ্টায় সর্বোচ্চ ${EarnEngine.HOURLY_REWARDED_CAP}টি ৩০-সেকেন্ডের ad"
+            setTextColor(Color.parseColor("#FBBF24")); textSize = 15f; isChecked = highMode
+            setOnCheckedChangeListener { _, checked ->
+                highMode = checked; prefs.edit().putBoolean("highMode", checked).apply(); refresh()
+                if (checked) toast("⚠ ঝুঁকি: বেশি ad দেখলে AdMob invalid traffic ধরে account limit/বন্ধ করতে পারে")
+            }
+        }
+        col.addView(highSwitch)
+        col.addView(text("High mode-এও প্রতি ad নিজে tap করে সম্পূর্ণ দেখতে হবে; auto/bot নয়। AdMob policy ঝুঁকি আপনার।", 12f, color = Color.parseColor("#F59E0B")))
 
         // Withdraw
         val wd = card()
@@ -160,7 +171,10 @@ class MainActivity : Activity() {
     private fun refresh() {
         balanceView.text = "${state.balance} coins"
         val today = if (state.dayKey == dayKey()) state.rewardedToday else 0
-        statusView.text = "≈ ৳${"%.0f".format(EarnEngine.takaEstimate(state.balance))} · আজ ad: $today/${EarnEngine.DAILY_REWARDED_CAP}"
+        val cap = if (highMode) EarnEngine.HIGH_DAILY_REWARDED_CAP else EarnEngine.DAILY_REWARDED_CAP
+        val hour = state.rewardTimestampsMs.count { System.currentTimeMillis() - it in 0 until 3_600_000L }
+        statusView.text = "≈ ৳${"%.0f".format(EarnEngine.takaEstimate(state.balance))} · আজ ad: $today/$cap" +
+            if (highMode) " · এই ঘণ্টায়: $hour/${EarnEngine.HOURLY_REWARDED_CAP}" else ""
         historyView.text = prefs.getString("history", "")?.takeIf { it.isNotBlank() } ?: "এখনো কিছু নেই"
         watchBtn.isEnabled = rewardedAd != null
         watchBtn.text = if (rewardedAd != null)
@@ -185,7 +199,7 @@ class MainActivity : Activity() {
         ad.show(this) { _ ->
             // Coin ONLY here: AdMob confirmed the reward was earned.
             val nonce = sessionNonce ?: return@show
-            when (val r = EarnEngine.grantReward(state, nonce, System.currentTimeMillis(), dayKey())) {
+            when (val r = EarnEngine.grantReward(state, nonce, System.currentTimeMillis(), dayKey(), highMode)) {
                 is EarnEngine.Result.Ok -> {
                     state = r.state; saveState()
                     addHistory("+${r.coins} coins (rewarded ad)")
@@ -193,7 +207,8 @@ class MainActivity : Activity() {
                 }
                 is EarnEngine.Result.No -> toast(when (r.reason) {
                     EarnEngine.Reject.DAILY_CAP -> "আজকের limit শেষ"
-                    EarnEngine.Reject.COOLDOWN -> "৩০ সেকেন্ড অপেক্ষা করুন"
+                    EarnEngine.Reject.HOURLY_CAP -> "এই ঘণ্টায় ৩০টি শেষ — পরের ঘণ্টায় আবার"
+                    EarnEngine.Reject.COOLDOWN -> "একটু অপেক্ষা করুন"
                     else -> "Coin যোগ হয়নি (যাচাই ব্যর্থ)"
                 })
             }
@@ -228,6 +243,7 @@ class MainActivity : Activity() {
             lastRewardAtMs = prefs.getLong("lastRewardAt", 0),
             lastSeenMs = prefs.getLong("lastSeen", 0),
             usedNonces = (prefs.getString("nonces", "") ?: "").split(",").filter { it.isNotBlank() }.toSet(),
+            rewardTimestampsMs = (prefs.getString("rewardTimes", "") ?: "").split(",").mapNotNull { it.toLongOrNull() },
         )
     }
     private fun saveState() {
@@ -236,6 +252,7 @@ class MainActivity : Activity() {
             .putInt("rewardedToday", state.rewardedToday)
             .putLong("lastRewardAt", state.lastRewardAtMs).putLong("lastSeen", state.lastSeenMs)
             .putString("nonces", state.usedNonces.joinToString(","))
+            .putString("rewardTimes", state.rewardTimestampsMs.joinToString(","))
             .apply()
     }
     private fun addHistory(line: String) {

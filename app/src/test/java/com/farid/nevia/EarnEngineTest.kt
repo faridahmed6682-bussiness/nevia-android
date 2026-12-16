@@ -29,6 +29,16 @@ class EarnEngineTest {
         val r = EarnEngine.grantReward(s, "n", 100_000, "d")
         assertEquals(EarnEngine.Reject.CLOCK_ROLLBACK, (r as EarnEngine.Result.No).reason)
     }
+    @Test fun highModeHourlyCap30() {
+        val now = 10_000_000L
+        val s = EarnEngine.State(dayKey = "d", rewardedToday = 30, lastSeenMs = now,
+            rewardTimestampsMs = (1..30).map { now - it * 60_000L })
+        val r = EarnEngine.grantReward(s, "h1", now, "d", highMode = true)
+        assertEquals(EarnEngine.Reject.HOURLY_CAP, (r as EarnEngine.Result.No).reason)
+        // after an hour passes, allowed again
+        val r2 = EarnEngine.grantReward(s, "h2", now + 3_600_001L, "d", highMode = true)
+        assertTrue(r2 is EarnEngine.Result.Ok)
+    }
     @Test fun withdrawRules() {
         val s = EarnEngine.State(balance = 6_000)
         assertTrue(EarnEngine.withdraw(s, 5_000, "01636410157") is EarnEngine.Result.Ok)
