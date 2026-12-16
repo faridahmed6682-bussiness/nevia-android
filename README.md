@@ -31,3 +31,14 @@ server-side verification (AdMob SSV) + a backend ledger before launch.
 ## Build
 CI (`.github/workflows/android-release.yml`): unit tests + `assembleRelease`
 + GitHub Release APK on every push to `main` (15-minute job cap).
+
+## Ad plan (Carrom-Pool style, policy-safe)
+- Interstitial: only after task/match ends, every 2 tasks, 3-min gap, max 12/day.
+- Rewarded item shop: 5-6 ads unlock in-app items (frame/theme/badge/avatar), max 18/day.
+- Rewarded coins: max 20/day, 30s cooldown. High mode removed (unsafe).
+- App-open: on return only, 4h gap, max 3/day. Banner: bottom, away from buttons.
+- Any two full-screen ads: 60s gap. Volume = many users + many natural breaks,
+  not one user bingeing. No auto-play, no forced/incentivised clicks, no own clicks.
+- POLICY RISK: AdMob bans cash-for-ad rewards. Coins->bKash withdraw risks
+  invalid-traffic limits / account disablement. Safe route: in-app rewards only,
+  or offerwall partner for cash with no Google ads. Keep test IDs until decided.
