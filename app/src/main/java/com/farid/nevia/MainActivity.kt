@@ -14,6 +14,7 @@ import com.google.android.gms.ads.interstitial.InterstitialAd
 import com.google.android.gms.ads.interstitial.InterstitialAdLoadCallback
 import com.google.android.gms.ads.rewarded.RewardedAd
 import com.google.android.gms.ads.rewarded.RewardedAdLoadCallback
+import com.google.android.gms.ads.appopen.AppOpenAd
 import java.text.SimpleDateFormat
 import java.util.*
 
@@ -23,7 +24,11 @@ class MainActivity : Activity() {
     private var rewardedAd: RewardedAd? = null
     private var interstitialAd: InterstitialAd? = null
     private var sessionNonce: String? = null
-    private var actionsSinceInterstitial = 0
+    private var caps = AdPlan.Caps()
+    private var appOpenAd: AppOpenAd? = null
+    private var pendingItem: AdPlan.ShopItem? = null
+    private var shopProgress: Map<String, Int> = emptyMap()
+    private lateinit var shopView: TextView
 
     private lateinit var balanceView: TextView
     private lateinit var statusView: TextView
@@ -33,10 +38,10 @@ class MainActivity : Activity() {
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
-        loadState(); highMode = prefs.getBoolean("highMode", false)
+        loadState(); highMode = false // high mode removed: unsafe for AdMob account
         MobileAds.initialize(this) {}
         setContentView(buildUi())
-        loadRewarded(); loadInterstitial(); refresh()
+        loadCaps(); loadShop(); loadRewarded(); loadInterstitial(); loadAppOpen(); refresh()
     }
 
     // ---------- UI ----------
@@ -96,16 +101,24 @@ class MainActivity : Activity() {
             "Safe mode: প্রতিদিন সর্বোচ্চ ${EarnEngine.DAILY_REWARDED_CAP}টি rewarded ad · দুই ad-এর মাঝে ৩০ সেকেন্ড বিরতি। " +
             "নিজের ad-এ নিজে click করবেন না — account বন্ধ হতে পারে।",
             13f, color = Color.parseColor("#94A3B8")))
-        val highSwitch = Switch(this).apply {
-            text = "⚠ High mode: ঘণ্টায় সর্বোচ্চ ${EarnEngine.HOURLY_REWARDED_CAP}টি ৩০-সেকেন্ডের ad"
-            setTextColor(Color.parseColor("#FBBF24")); textSize = 15f; isChecked = highMode
-            setOnCheckedChangeListener { _, checked ->
-                highMode = checked; prefs.edit().putBoolean("highMode", checked).apply(); refresh()
-                if (checked) toast("⚠ ঝুঁকি: বেশি ad দেখলে AdMob invalid traffic ধরে account limit/বন্ধ করতে পারে")
-            }
+
+        // Carrom-style: task finished -> interstitial at natural break;
+        // shop item -> rewarded ads (striker-style), in-app items only.
+        val play = card()
+        play.addView(text("🎯 Task / Match", 19f, true))
+        play.addView(text("Task শেষ হলে মাঝে মাঝে ad আসবে (প্রতি ${AdPlan.INTERSTITIAL_TASKS_BETWEEN} task-এ সর্বোচ্চ ১টি, দিনে ${AdPlan.INTERSTITIAL_DAILY_CAP}টি)।", 13f, color = Color.parseColor("#94A3B8")))
+        val taskBtn = bigButton("✅ Task শেষ করলাম", "#0EA5E9")
+        taskBtn.setOnClickListener { onTaskFinished() }
+        play.addView(taskBtn)
+        play.addView(text("🛍 Shop — ad দেখে item unlock (app-এর ভিতরের item, cash নয়)", 17f, true))
+        shopView = text("", 14f, color = Color.parseColor("#CBD5E1"))
+        play.addView(shopView)
+        for (item in AdPlan.SHOP) {
+            val b = bigButton("${item.nameBn} — ${item.adsNeeded}টি ad", "#334155")
+            b.setOnClickListener { showRewardedForItem(item) }
+            play.addView(b)
         }
-        col.addView(highSwitch)
-        col.addView(text("High mode-এও প্রতি ad নিজে tap করে সম্পূর্ণ দেখতে হবে; auto/bot নয়। AdMob policy ঝুঁকি আপনার।", 12f, color = Color.parseColor("#F59E0B")))
+        col.addView(play)
 
         // Withdraw
         val wd = card()
@@ -132,7 +145,7 @@ class MainActivity : Activity() {
                 is EarnEngine.Result.Ok -> {
                     state = r.state; saveState()
                     addHistory("Withdraw request: $coins coins → ${method.selectedItem} ${number.text} (Pending)")
-                    toast("Request জমা হয়েছে — Pending"); refresh(); maybeInterstitial()
+                    toast("Request জমা হয়েছে — Pending"); refresh()
                 }
                 is EarnEngine.Result.No -> toast(when (r.reason) {
                     EarnEngine.Reject.INVALID_AMOUNT -> "সর্বনিম্ন ${EarnEngine.MIN_WITHDRAW_COINS} coins লাগবে"
@@ -175,6 +188,10 @@ class MainActivity : Activity() {
         val hour = state.rewardTimestampsMs.count { System.currentTimeMillis() - it in 0 until 3_600_000L }
         statusView.text = "≈ ৳${"%.0f".format(EarnEngine.takaEstimate(state.balance))} · আজ ad: $today/$cap" +
             if (highMode) " · এই ঘণ্টায়: $hour/${EarnEngine.HOURLY_REWARDED_CAP}" else ""
+        shopView.text = AdPlan.SHOP.joinToString("\n") { item ->
+            val pr = AdPlan.itemProgress(shopProgress, item)
+            "${item.nameBn}: $pr/${item.adsNeeded}" + if (AdPlan.isUnlocked(shopProgress, item)) " ✅ Unlock" else ""
+        }
         historyView.text = prefs.getString("history", "")?.takeIf { it.isNotBlank() } ?: "এখনো কিছু নেই"
         watchBtn.isEnabled = rewardedAd != null
         watchBtn.text = if (rewardedAd != null)
@@ -199,6 +216,14 @@ class MainActivity : Activity() {
         ad.show(this) { _ ->
             // Coin ONLY here: AdMob confirmed the reward was earned.
             val nonce = sessionNonce ?: return@show
+            pendingItem?.let { item ->
+                pendingItem = null; sessionNonce = null
+                caps = AdPlan.onShown(caps, AdPlan.Placement.REWARDED_ITEM, System.currentTimeMillis(), dayKey()); saveCaps()
+                shopProgress = AdPlan.grantItemAd(shopProgress, item); saveShop()
+                addHistory("Item ad: ${item.nameBn} ${AdPlan.itemProgress(shopProgress, item)}/${item.adsNeeded}")
+                toast(if (AdPlan.isUnlocked(shopProgress, item)) "🎉 ${item.nameBn} unlock!" else "অগ্রগতি: ${AdPlan.itemProgress(shopProgress, item)}/${item.adsNeeded}")
+                refresh(); return@show
+            }
             when (val r = EarnEngine.grantReward(state, nonce, System.currentTimeMillis(), dayKey(), highMode)) {
                 is EarnEngine.Result.Ok -> {
                     state = r.state; saveState()
@@ -222,15 +247,74 @@ class MainActivity : Activity() {
                 override fun onAdFailedToLoad(e: LoadAdError) { interstitialAd = null }
             })
     }
-    private fun maybeInterstitial() {
-        if (++actionsSinceInterstitial < 3) return
-        actionsSinceInterstitial = 0
-        interstitialAd?.let { ad ->
-            ad.fullScreenContentCallback = object : FullScreenContentCallback() {
-                override fun onAdDismissedFullScreenContent() { interstitialAd = null; loadInterstitial() }
+    private fun onTaskFinished() {
+        caps = AdPlan.onTaskFinished(caps, dayKey()); saveCaps()
+        toast("🎉 Task শেষ!")
+        if (AdPlan.canShow(caps, AdPlan.Placement.INTERSTITIAL_TASK_END, System.currentTimeMillis(), dayKey())) {
+            interstitialAd?.let { ad ->
+                caps = AdPlan.onShown(caps, AdPlan.Placement.INTERSTITIAL_TASK_END, System.currentTimeMillis(), dayKey()); saveCaps()
+                ad.fullScreenContentCallback = object : FullScreenContentCallback() {
+                    override fun onAdDismissedFullScreenContent() { interstitialAd = null; loadInterstitial() }
+                }
+                ad.show(this)
             }
-            ad.show(this)
         }
+        refresh()
+    }
+    private fun showRewardedForItem(item: AdPlan.ShopItem) {
+        if (AdPlan.isUnlocked(shopProgress, item)) { toast("ইতিমধ্যে unlock ✅"); return }
+        if (!AdPlan.canShow(caps, AdPlan.Placement.REWARDED_ITEM, System.currentTimeMillis(), dayKey())) {
+            toast("আজকের item-ad limit শেষ"); return
+        }
+        pendingItem = item; showRewarded()
+    }
+    private fun loadAppOpen() {
+        AppOpenAd.load(this, BuildConfig.ADMOB_APP_OPEN_ID, AdRequest.Builder().build(),
+            object : AppOpenAd.AppOpenAdLoadCallback() {
+                override fun onAdLoaded(ad: AppOpenAd) { appOpenAd = ad }
+                override fun onAdFailedToLoad(e: LoadAdError) { appOpenAd = null }
+            })
+    }
+    override fun onResume() {
+        super.onResume()
+        // App-open only on return, max 3/day, 4h apart (AdPlan caps).
+        if (AdPlan.canShow(caps, AdPlan.Placement.APP_OPEN, System.currentTimeMillis(), dayKey())) {
+            appOpenAd?.let { ad ->
+                caps = AdPlan.onShown(caps, AdPlan.Placement.APP_OPEN, System.currentTimeMillis(), dayKey()); saveCaps()
+                ad.fullScreenContentCallback = object : FullScreenContentCallback() {
+                    override fun onAdDismissedFullScreenContent() { appOpenAd = null; loadAppOpen() }
+                }
+                ad.show(this)
+            }
+        }
+    }
+    private fun loadCaps() {
+        caps = AdPlan.Caps(
+            dayKey = prefs.getString("capDay", "") ?: "",
+            interstitialToday = prefs.getInt("capInter", 0),
+            appOpenToday = prefs.getInt("capOpen", 0),
+            itemRewardedToday = prefs.getInt("capItem", 0),
+            lastInterstitialAtMs = prefs.getLong("capLastInter", 0),
+            lastAppOpenAtMs = prefs.getLong("capLastOpen", 0),
+            lastFullscreenAtMs = prefs.getLong("capLastFull", 0),
+            tasksSinceInterstitial = prefs.getInt("capTasks", 0))
+    }
+    private fun saveCaps() {
+        prefs.edit().putString("capDay", caps.dayKey)
+            .putInt("capInter", caps.interstitialToday).putInt("capOpen", caps.appOpenToday)
+            .putInt("capItem", caps.itemRewardedToday)
+            .putLong("capLastInter", caps.lastInterstitialAtMs)
+            .putLong("capLastOpen", caps.lastAppOpenAtMs)
+            .putLong("capLastFull", caps.lastFullscreenAtMs)
+            .putInt("capTasks", caps.tasksSinceInterstitial).apply()
+    }
+    private fun loadShop() {
+        shopProgress = AdPlan.SHOP.associate { it.id to prefs.getInt("shop_" + it.id, 0) }
+    }
+    private fun saveShop() {
+        val e = prefs.edit()
+        for ((k, v) in shopProgress) e.putInt("shop_" + k, v)
+        e.apply()
     }
 
     // ---------- Storage (hash-chained ledger) ----------

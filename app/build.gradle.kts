@@ -16,6 +16,7 @@ val admobAppId = cfg("ADMOB_APP_ID", "ca-app-pub-3940256099942544~3347511713")
 val bannerId = cfg("ADMOB_BANNER_ID", "ca-app-pub-3940256099942544/6300978111")
 val interstitialId = cfg("ADMOB_INTERSTITIAL_ID", "ca-app-pub-3940256099942544/1033173712")
 val rewardedId = cfg("ADMOB_REWARDED_ID", "ca-app-pub-3940256099942544/5224354917")
+val appOpenId = cfg("ADMOB_APP_OPEN_ID", "ca-app-pub-3940256099942544/9257395921")
 val usingTestAds = admobAppId.contains("3940256099942544")
 
 val ciVersionCode = System.getenv("ANDROID_VERSION_CODE")?.trim()?.toIntOrNull() ?: 1
@@ -34,6 +35,7 @@ android {
         buildConfigField("String", "ADMOB_BANNER_ID", "\"$bannerId\"")
         buildConfigField("String", "ADMOB_INTERSTITIAL_ID", "\"$interstitialId\"")
         buildConfigField("String", "ADMOB_REWARDED_ID", "\"$rewardedId\"")
+        buildConfigField("String", "ADMOB_APP_OPEN_ID", "\"$appOpenId\"")
         buildConfigField("boolean", "USING_TEST_ADS", usingTestAds.toString())
     }
     buildTypes {
