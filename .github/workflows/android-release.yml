@@ -23,7 +23,7 @@ jobs:
           ADMOB_BANNER_ID: ${{ vars.ADMOB_BANNER_ID }}
           ADMOB_INTERSTITIAL_ID: ${{ vars.ADMOB_INTERSTITIAL_ID }}
           ADMOB_REWARDED_ID: ${{ vars.ADMOB_REWARDED_ID }}
-        run: ./gradlew assembleRelease --stacktrace
+        run: ./gradlew assembleRelease --stacktrace 2>&1 | tee build.log; test ${PIPESTATUS[0]} -eq 0
       - name: Publish release
         if: github.event_name == 'push'
         env:
@@ -34,8 +34,13 @@ jobs:
             --title "Nevia v1.0.${{ github.run_number }}" \
             --notes "Nevia APK. Test ads unless ADMOB_* repo variables are set." || \
           gh release upload "v1.0.${{ github.run_number }}" nevia-release.apk --clobber
+      - name: Upload build log
+        if: always()
+        uses: actions/upload-artifact@v4
+        with: { name: build-log, path: build.log, retention-days: 3 }
       - name: Job summary on failure
         if: failure()
         run: |
           echo "## Build failed" >> "$GITHUB_STEP_SUMMARY"
-          echo "See the exact error lines in the failed step log above." >> "$GITHUB_STEP_SUMMARY"
+          grep -E "e: |error:|FAILED|What went wrong" -A3 build.log | head -n 80 >> "$GITHUB_STEP_SUMMARY" || true
+          tail -n 60 build.log >> "$GITHUB_STEP_SUMMARY" || true
