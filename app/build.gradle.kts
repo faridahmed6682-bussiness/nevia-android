@@ -24,11 +24,11 @@ val ciVersionName = System.getenv("ANDROID_VERSION_NAME")?.trim()?.takeIf { it.i
 
 android {
     namespace = "com.farid.nevia"
-    compileSdk = 34
+    compileSdk = 35
     defaultConfig {
         applicationId = "com.farid.nevia"
         minSdk = 26
-        targetSdk = 34
+        targetSdk = 35
         versionCode = ciVersionCode
         versionName = ciVersionName
         manifestPlaceholders["admobAppId"] = admobAppId
