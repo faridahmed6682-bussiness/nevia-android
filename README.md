@@ -2,6 +2,10 @@
 
 Professional native Kotlin Android app: AdMob rewarded + interstitial + banner,
 coin wallet, withdraw request (bKash/Nagad), ledger history, anti-fraud rules.
+Professional UI: top app bar with hamburger drawer + coin chip, 5-tab bottom
+navigation (Home/Earn/Game/Shop/Wallet, History in drawer), one page per tab.
+Mini game: Dice Match vs bot (points/streak, no coins); an interstitial is
+attempted after every finished match, still under the caps below.
 
 ## Limits (owner-set)
 - **Safe daily limit: 20 rewarded ads/day per user**, 30s cooldown, 50 coins/ad.
@@ -22,7 +26,7 @@ no cash-out; or (2) cash payouts funded by an offerwall/survey partner whose
 terms expressly allow incentivized rewards, with no Google ads in that app.
 This repo ships with Google **test ad IDs**; real IDs are injected via
 GitHub repo variables (`ADMOB_APP_ID`, `ADMOB_BANNER_ID`,
-`ADMOB_INTERSTITIAL_ID`, `ADMOB_REWARDED_ID`) only after the owner accepts
+`ADMOB_INTERSTITIAL_ID`, `ADMOB_REWARDED_ID`, `ADMOB_APP_OPEN_ID`) only after the owner accepts
 the risk above in plain words. A separate AdMob app + ad units named
 "Nevia" must be created first; do not reuse Website Builder units.
 Local-only balance is tamper-resistant, not tamper-proof: real payouts need
@@ -33,7 +37,8 @@ CI (`.github/workflows/android-release.yml`): unit tests + `assembleRelease`
 + GitHub Release APK on every push to `main` (15-minute job cap).
 
 ## Ad plan (Carrom-Pool style, policy-safe)
-- Interstitial: only after task/match ends, every 2 tasks, 3-min gap, max 12/day.
+- Interstitial: attempted after every finished match/task, 3-min gap, max 12/day
+  (caps may block it; the game continues without an ad).
 - Rewarded item shop: 5-6 ads unlock in-app items (frame/theme/badge/avatar), max 18/day.
 - Rewarded coins: max 20/day, 30s cooldown. High mode removed (unsafe).
 - App-open: on return only, 4h gap, max 3/day. Banner: bottom, away from buttons.

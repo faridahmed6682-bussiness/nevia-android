@@ -23,7 +23,7 @@ object AdPlan {
     // Safe caps (per user). Rewarded coin cap lives in EarnEngine.
     const val INTERSTITIAL_MIN_GAP_MS = 180_000L      // 3 min between interstitials
     const val INTERSTITIAL_DAILY_CAP = 12
-    const val INTERSTITIAL_TASKS_BETWEEN = 2          // every 2 finished tasks
+    const val INTERSTITIAL_TASKS_BETWEEN = 1          // every finished match/task is eligible
     const val APP_OPEN_MIN_GAP_MS = 4 * 3_600_000L    // 4 hours
     const val APP_OPEN_DAILY_CAP = 3
     const val FULLSCREEN_MIN_GAP_MS = 60_000L         // any two full-screen ads
